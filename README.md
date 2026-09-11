@@ -256,7 +256,7 @@ Primary ownership helps organize development, but the components are connected a
 🗂️ Folder Ownership
 
 
-Folder	Main Purpose	Primary Contributor
+                          Folder   	        Main Purpose & Primary Contributor
 
                         src/profiler/	    Core profiling implementation	Pranali
                         src/collectors/  	Performance metric collection	Pranali

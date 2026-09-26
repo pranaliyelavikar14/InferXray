@@ -1,429 +1,932 @@
+हो 👍 खाली **पूर्ण README.md एकाच code block मध्ये** दिला आहे.
+फक्त **या पूर्ण block ला Ctrl+A → Ctrl+C → README.md मध्ये Ctrl+V** कर.
+
+````markdown
 # 🔍 InferXray
 
-### See What's Really Happening Inside LLM Inference
+### Inference Cost & Latency Profiler for LLM Serving Stacks
 
-> **InferXray is an LLM inference profiling and performance analysis platform that helps identify where latency, GPU resources, memory, and inference cost are being spent across an LLM serving stack.**
+> **Measure where LLM inference time, GPU resources, memory, and cost are spent — and identify the top performance bottlenecks.**
+
+InferXray is a profiling and performance-analysis system for Large Language Model (LLM) inference workloads.
+
+Instead of looking only at overall request latency, InferXray aims to provide **stage-wise and GPU-level visibility** across the LLM inference pipeline, helping identify where performance bottlenecks occur and how they affect latency, memory usage, GPU utilization, and estimated inference cost.
 
 ---
 
-##  What are we building?
+## 🎯 Why InferXray?
 
-When an LLM generates a response, we usually see only the **total response time**.
+LLM serving systems can provide overall request-level metrics such as latency and throughput, but these values alone do not always explain **why an inference request is slow or expensive**.
 
-But behind that response, multiple stages are involved:
+An inference request passes through multiple stages, including:
+
+- Tokenization
+- Prefill
+- Decode
+
+Different stages can behave differently in terms of:
+
+- Execution time
+- GPU utilization
+- GPU memory usage
+- CPU/GPU activity
+- Kernel execution
+- Memory access
+- Inference cost
+
+InferXray focuses on breaking down this behavior so that performance problems can be analyzed at a more meaningful level.
+
+---
+
+# 📌 Problem Statement
+
+Existing LLM monitoring and serving systems commonly provide aggregate metrics such as:
+
+- End-to-end latency
+- Throughput
+- Token counts
+- GPU utilization
+- Memory usage
+
+However, aggregate metrics may not clearly answer questions such as:
+
+- Which inference stage contributes most to latency?
+- Is the workload compute-bound or memory-bound?
+- Where is GPU utilization low or underutilized?
+- Which operation or kernel is consuming significant execution time?
+- How does memory pressure affect inference performance?
+- Which bottlenecks have the greatest performance impact?
+- How does inference behavior change across different models and workloads?
+
+### InferXray aims to address this gap by providing:
+
+**Stage-aware profiling → Performance analysis → Bottleneck detection → Structured results → Dashboard visualization**
+
+---
+
+# 🚀 Project Approach
+
+InferXray follows a staged profiling and analysis workflow:
 
 ```text
-                  User Request
-                       ↓
-                  Tokenization
-                       ↓
-                  Prefill
-                       ↓
-                  Decode
-                       ↓
-                  Generated Response
+LLM Request
+     ↓
+vLLM Serving Stack
+     ↓
+Stage-aware InferXray Instrumentation
+     ↓
+Tokenization / Prefill / Decode
+     ↓
+Latency + GPU Utilization + Memory + Cost
+     ↓
+Performance Analysis
+     ↓
+Bottleneck Detection
+     ↓
+Top-3 Bottleneck Report
+     ↓
+Dashboard
+````
 
-InferXray aims to look inside this inference pipeline and answer:
+The exact stage-level measurements will depend on the final serving and profiling setup.
 
-Where is the time going? Where are GPU and memory resources being used? And what is causing the performance bottleneck?
+---
 
-We will build a profiling and analysis pipeline that collects performance data, processes it, identifies important bottlenecks, and presents the findings through a dashboard.
+# 🧠 LLM Inference Pipeline
 
-🎯 Problem Statement
+InferXray focuses on the major stages of LLM inference.
 
-Teams lack visibility into where GPU time and memory are spent across an LLM serving stack, making performance optimization difficult.
+### 1. Tokenization
 
-Knowing that an LLM inference request is slow is not enough.
+The input text is converted into tokens that can be processed by the model.
 
-We want visibility into:
+**Example metrics:**
 
-Question :**
-          What InferXray aims to show?
-          Where is latency coming from?	Stage-wise latency?
-          How is the GPU being used?	GPU utilization & execution metrics?
-          Where is memory being consumed?	GPU memory metrics?
-          How efficiently is output being generated?	Token & throughput metrics?
-          What are the major performance issues?	Bottleneck analysis?
-          What should be investigated first?	Bottleneck ranking?**
+* Tokenization latency
+* Input token count
 
+---
 
-💡 Our Approach
-                                      LLM Serving Workload
-                                               ↓
-                                           PROFILING
-                                               ↓
-                                       METRIC COLLECTION
-                                               ↓
-                                         DATA PROCESSING
-                                               ↓
-                                     PERFORMANCE ANALYSIS
-                                               ↓
-                                     BOTTLENECK DETECTION
-                                               ↓
-                                          DASHBOARD
+### 2. Prefill
 
+The model processes the complete input/context sequence.
 
-In short:
+Prefill is generally associated with processing the prompt and establishing the required context for generation.
 
-Profile → Collect → Process → Analyze → Identify → Visualize
+**Example metrics:**
 
+* Prefill latency
+* Input tokens
+* GPU utilization
+* GPU memory activity
+* Important kernels/operations
 
+---
 
-🔬 LLM Inference Pipeline
+### 3. Decode
 
-              InferXray will focus on understanding the major stages involved in LLM inference:
-              
-              1. Tokenization
-              
-                  Converts the input text into tokens before model execution.
-              
-              2. Prefill
-              
-                  Processes the input/context before output generation begins.
-              
-              3. Decode
-              
-                  Generates output tokens iteratively.
-                  
-    The exact stage-level measurements will depend on the selected LLM serving stack and profiling setup.
+The model generates output tokens iteratively.
 
+Decode can become performance-sensitive because generation happens token-by-token.
 
-📊 Key Metrics
+**Example metrics:**
 
-⚡ Latency
-    Total inference latency
-    Tokenization latency
-    Prefill latency
-    Decode latency
-    P50 latency
-    P95 latency
-    P99 latency
+* Decode latency
+* Output tokens
+* Inter-token latency
+* GPU utilization
+* Memory behavior
+* Kernel execution
 
-🖥️ GPU & Memory
-    GPU utilization
-    GPU execution time
-    GPU memory usage
-    Peak GPU memory
+---
 
-🤖 LLM Performance
-    Input tokens
-    Output tokens
-    Total tokens
-    Tokens per second
+# 📊 What InferXray Measures
 
-💰 Cost
-    Estimated inference cost
-    Cost per request
-    Relevant derived cost metrics
+InferXray is designed around four major metric categories.
 
-Final metrics will depend on the selected serving stack and what can be reliably collected from the profiling environment.
+## 1. Latency Metrics
 
-🛠️ Technology Stack
+* End-to-end latency
+* Time To First Token (TTFT)
+* Inter-Token Latency (ITL)
+* Time Per Output Token (TPOT)
+* Stage-wise latency
+* P95 latency
 
-Technology	Role
-            
-            🐍 Python            	Profiling, processing & analysis
-            🔥 PyTorch           Profiler	Model/runtime profiling
-            🟢 NVIDIA Nsight	    GPU/system-level profiling
-            📈 Grafana	          Metrics & performance visualization
-            🤖 LLM                Serving Stack	Reference workload
+P95 latency will be considered after the basic profiling pipeline is stable.
 
-The exact model, serving stack, and supporting components will be finalized during the initial setup phase.
+---
 
+## 2. GPU & Memory Metrics
 
-👥 Team & Ownership
+* GPU utilization
+* GPU memory usage
+* GPU memory utilization
+* GPU activity
+* CPU/GPU timeline
+* CUDA kernel execution
+* CUDA memory operations
+* Memory-related performance behavior
 
-The project is divided into three closely connected areas.
+These metrics help determine whether a workload is primarily affected by computation or memory behavior.
 
-👩‍💻 Pranali — Core Profiling & Performance Analysis
-Focus
-              Profiling
-                 ↓
-              Metric Collection
-                 ↓
-              Performance Analysis
-                 ↓
-              Bottleneck Detection
+---
 
-Main Responsibilities:
-              Build and maintain the core profiling workflow
-              Work with PyTorch Profiler and NVIDIA Nsight
-              Collect latency, GPU, and memory metrics
-              Analyze inference performance
-              Process profiling data
-              Identify and rank major bottlenecks
-              Validate profiling results
-              Coordinate profiling requirements with the serving and dashboard components
+## 3. LLM Performance Metrics
 
-Primary Areas:
-src/profiler/
-src/collectors/
-src/analysis/
+* Input token count
+* Output token count
+* Throughput
+* Requests processed
+* Tokens processed
+* Batch-related behavior
+* Model-specific performance
 
-👩‍💻 Sharvani — LLM Serving & Backend Integration
-Focus
-            LLM Model
-               ↓
-            Serving Environment
-               ↓
-            Inference Workload
-               ↓
-            Profiler Integration
+---
 
-Main Responsibilities
-              Set up the reference LLM serving environment
-              Work on model/workload configuration
-              Create repeatable inference requests
-              Manage serving configuration
-              Integrate the serving environment with the profiling workflow
-              Help reproduce different performance scenarios
-              Provide the required workload information for profiling and analysis
+## 4. Cost Metrics
 
-Primary Area:
-serving/
+InferXray will also consider approximate inference cost based on:
 
-👨‍💻 Chinmay — Metrics Pipeline & Dashboard
-Focus
-          Processed Metrics
-                 ↓
-          Visualization
-                 ↓
-          Grafana Dashboard
+* Hardware usage
+* Execution time
+* Workload characteristics
+* Model usage
+* Number of processed requests/tokens
 
-Main Responsibilities: 
-              Design the Grafana dashboard
-              Create performance visualization panels
-              Visualize latency metrics
-              Visualize GPU utilization
-              Visualize GPU memory usage
-              Visualize throughput/token performance
-              Visualize stage-wise performance
-              Present identified bottlenecks clearly
-              Add useful performance trends and comparisons
+Cost estimation will be implemented after the core profiling pipeline and hardware methodology are stable.
 
-Primary Area:
-dashboard/
+> **Note:** Cost is treated as a performance/economic metric. It is not itself a bottleneck category.
 
+---
 
-🤝 Shared Responsibilities
+# 🔎 Bottleneck Detection
 
-Some parts of the project will be collaborative:
+One of the main goals of InferXray is to move from:
 
-                                Benchmarking
-                                Testing
-                                Validation
-                                Experiment design
-                                Result interpretation
-                                Documentation
-                                Final integration
-                                Demo preparation
-
-Primary ownership helps organize development, but the components are connected and will be integrated and reviewed together.
-
-
-📁 Repository Structure
-
-
-                                  InferXray/
-                                  │
-                                  ├── 📄 README.md
-                                  ├── 📄 requirements.txt
-                                  ├── 📄 .gitignore
-                                  │
-                                  ├── 📚 docs/
-                                  │   ├── PROJECT_OVERVIEW.md
-                                  │   ├── ARCHITECTURE.md
-                                  │   ├── TEAM_RESPONSIBILITIES.md
-                                  │   ├── METRICS.md
-                                  │   ├── ROADMAP.md
-                                  │   └── TECH_STACK.md
-                                  │
-                                  ├── ⚙️ src/
-                                  │   ├── profiler/
-                                  │   ├── collectors/
-                                  │   ├── analysis/
-                                  │   └── utils/
-                                  │
-                                  ├── 🤖 serving/
-                                  ├── 📊 dashboard/
-                                  ├── 🧪 benchmarks/
-                                  ├── 🔧 configs/
-                                  ├── 📜 scripts/
-                                  ├── ✅ tests/
-                                  └── 📈 results/
-
-
-🗂️ Folder Ownership
-
-
-                          Folder   	        Main Purpose & Primary Contributor
-
-                        src/profiler/	    Core profiling implementation	Pranali
-                        src/collectors/  	Performance metric collection	Pranali
-                        src/analysis/	    Performance & bottleneck analysis	Pranali
-                        serving/	        LLM serving setup & integration	Sharvani
-                        dashboard/      	Grafana dashboard & visualization	Chinmay
-                        benchmarks/      	Benchmark workloads & experiments	Team
-                        configs/	        Configuration files	Team
-                        scripts/        	Helper / execution scripts	Team
-                        tests/          	Testing	Team
-                        results/	        Profiling & benchmark results	Team
-                        docs/	            Project documentation	Team
-
-
-
-🖥️ Dashboard Vision
-
-The final dashboard should bring the most important performance information together in one place.
-  
-                            ┌─────────────────────────────────────────────┐
-                            │           InferXray Overview                │
-                            ├──────────┬──────────┬──────────┬────────────┤
-                            │ Latency  │   P95    │ GPU Util │ GPU Memory │
-                            ├──────────┴──────────┴──────────┴────────────┤
-                            │                                             │
-                            │           Stage-wise Latency                │
-                            │                                             │
-                            ├─────────────────────────────────────────────┤
-                            │                                             │
-                            │          GPU / Memory Usage                 │
-                            │                                             │
-                            ├─────────────────────────────────────────────┤
-                            │                                             │
-                            │        Top Performance Bottlenecks          │
-                            │                                             │
-                            ├─────────────────────────────────────────────┤
-                            │                                             │
-                            │          Performance Trends                 │
-                            │                                             │
-                            └─────────────────────────────────────────────┘
-
-
-
-🎯 Expected Final Outcome
-
-InferXray should help us move from:
-
-"The LLM is slow."
+> **"The LLM is slow."**
 
 to:
 
-"Here is where the latency is coming from, how GPU and memory resources are being used, and which bottlenecks have the highest impact."
+> **"This stage/operation is contributing significantly to the observed performance problem."**
 
-The final system should provide:
+The bottleneck analysis will examine:
 
-Visibility → Measurement → Analysis → Bottleneck Identification → Actionable Performance Insights
+```text
+Bottleneck
+    ↓
+Where?
+    ↓
+Which Stage?
+    ↓
+Which Operation / Kernel?
+    ↓
+Why?
+    ↓
+What is the Impact?
+    ├── Latency
+    ├── GPU Utilization
+    ├── Memory
+    └── Cost
+```
 
-Actual bottlenecks and numerical results will be determined from our profiling and benchmark experiments.
+The final system will generate a **Top-3 Bottleneck Report** based on measured profiling data.
 
-🗓️ Development Roadmap
+Actual bottlenecks and numerical results will be determined through benchmark and profiling experiments rather than assumed in advance.
 
-Phase	        Focus	                                  Status
-Phase 1    	Project understanding & planning    	✅ Completed
-Phase 2    	Environment & serving setup	            🔄 Starting
-Phase 3    	Profiling & metric collection        	⬜ Upcoming
-Phase 4    	Performance analysis	                ⬜ Upcoming
-Phase 5    	Bottleneck detection	                ⬜ Upcoming
-Phase 6    	Dashboard & visualization	            ⬜ Upcoming
-Phase 7    	Benchmarking & validation	            ⬜ Upcoming
-Phase 8    	Final refinement & demo	                ⬜ Upcoming
+---
 
+# 🏗️ System Architecture
 
-📅 6-Week Execution Plan :
+```text
+                    ┌──────────────────────┐
+                    │      LLM Request     │
+                    └──────────┬───────────┘
+                               │
+                               ▼
+                    ┌──────────────────────┐
+                    │    vLLM Serving      │
+                    │       Stack          │
+                    └──────────┬───────────┘
+                               │
+                               ▼
+                    ┌──────────────────────┐
+                    │ InferXray Profiling  │
+                    │   Instrumentation    │
+                    └──────────┬───────────┘
+                               │
+                 ┌─────────────┼─────────────┐
+                 │             │             │
+                 ▼             ▼             ▼
+          Tokenization      Prefill       Decode
+                 │             │             │
+                 └─────────────┼─────────────┘
+                               │
+                               ▼
+                    ┌──────────────────────┐
+                    │ Metrics Collection   │
+                    │                      │
+                    │ Latency              │
+                    │ GPU Utilization      │
+                    │ Memory               │
+                    │ Throughput           │
+                    │ Cost                 │
+                    └──────────┬───────────┘
+                               │
+                               ▼
+                    ┌──────────────────────┐
+                    │ Performance Analysis │
+                    └──────────┬───────────┘
+                               │
+                               ▼
+                    ┌──────────────────────┐
+                    │ Bottleneck Detection │
+                    └──────────┬───────────┘
+                               │
+                               ▼
+                    ┌──────────────────────┐
+                    │   Top-3 Bottlenecks  │
+                    └──────────┬───────────┘
+                               │
+                               ▼
+                    ┌──────────────────────┐
+                    │      Dashboard       │
+                    └──────────────────────┘
+```
 
-Week 1 — Understand & Setup
-Finalize architecture
-Finalize serving stack
-Finalize model/workload
-Confirm GPU environment
-Define initial metrics
-Set up development environment
+---
 
-Week 2 — Baseline
-Complete serving setup
-Run baseline inference workload
-Establish reproducible benchmark conditions
-Capture initial performance measurements
+# 🛠️ Technology Stack
 
-Week 3 — Profiling
-Implement profiling workflow
-Collect latency metrics
-Collect GPU metrics
-Collect memory metrics
-Organize profiling data
+| Component            | Technology                |
+| -------------------- | ------------------------- |
+| Programming Language | Python                    |
+| LLM Serving          | vLLM                      |
+| CPU/GPU Profiling    | PyTorch Profiler          |
+| System Profiling     | NVIDIA Nsight Systems     |
+| Kernel Analysis      | NVIDIA Nsight Compute     |
+| Metrics              | vLLM / profiling outputs  |
+| Dashboard            | Grafana                   |
+| Version Control      | Git & GitHub              |
+| Compute Environment  | Remote GPU infrastructure |
 
-Week 4 — Analysis
-Process profiling data
-Analyze performance
-Develop bottleneck identification logic
-Begin dashboard integration
+---
 
-Week 5 — Benchmark & Validate
-Run controlled experiments
-Compare performance
-Validate bottleneck findings
-Refine profiling pipeline
-Improve dashboard
+# 👥 Team & Responsibilities
 
-Week 6 — Finalize
-Final testing
-Dashboard refinement
-Documentation
-Final results
-Demo preparation
-Project review
+| Team Member           | Responsibility                        |
+| --------------------- | ------------------------------------- |
+| **Pranali Yelavikar** | Core Profiling & Performance Analysis |
+| **Sharvani**          | LLM Serving & Backend Integration     |
+| **Chinmay**           | Metrics Pipeline & Dashboard          |
 
+---
 
-# 📌 Current Status
+# 🔄 Team Workflow
 
-### Project Setup
+The project components are connected through the following workflow:
 
-- [.] Project identified
-- [.] Project name finalized — **InferXray**
-- [.] GitHub repository created
-- [.] Repository kept private during development
-- [.] Team responsibilities defined
-- [.] Initial project structure planned
-- [ ] Finalize LLM serving stack
-- [ ] Finalize model/workload
-- [ ] Confirm GPU environment
-- [ ] Finalize profiling methodology
-- [ ] Establish baseline benchmark
-- [ ] Implement profiling pipeline
-- [ ] Implement bottleneck analysis
-- [ ] Build dashboard
-- [ ] Validate results
-- [ ] Final integration
-🚦 Start Here
+```text
+SHARVANI
+Serving + Workload
+       │
+       ▼
+PRANALI
+Profiling
+       │
+       ▼
+Metrics
+       │
+       ▼
+Performance Analysis
+       │
+       ▼
+Bottleneck Detection
+       │
+       ▼
+CHINMAY
+Dashboard
+```
 
-The immediate goal is to get the three project areas moving in parallel while keeping them connected.
+This allows each team member to work on a clearly defined component while keeping the overall pipeline connected.
 
+---
 
+# 📂 Repository Structure
 
-📚 Documentation
+```text
+InferXray/
+│
+├── src/
+│   ├── profiler/
+│   │   ├── stage_timer.py
+│   │   ├── profiling_result.py
+│   │   └── inference_profiler.py
+│   │
+│   ├── collectors/
+│   │
+│   ├── analysis/
+│   │
+│   └── utils/
+│
+├── serving/
+│
+├── dashboard/
+│
+├── benchmarks/
+│
+├── configs/
+│
+├── scripts/
+│
+├── tests/
+│   ├── test_stage_timer.py
+│   ├── test_profiling_result.py
+│   └── test_inference_profiler.py
+│
+├── results/
+│
+├── docs/
+│
+├── README.md
+└── .gitignore
+```
 
-Detailed project documentation will be maintained inside the docs/ directory.
+The repository structure may evolve as the implementation progresses.
 
-Document	Purpose:
+---
 
-PROJECT_OVERVIEW.md	      -Complete project overview
-ARCHITECTURE.md	          -System architecture & data flow
-TEAM_RESPONSIBILITIES.md  -Team ownership & responsibilities
-METRICS.md	              -Metrics and measurement definitions
-ROADMAP.md	              -Development plan
-TECH_STACK.md	            -Technology decisions & setup
+# 🧩 Folder Ownership
 
+## Pranali — Core Profiling & Performance Analysis
 
-🔐 Development Repository
+Primary areas:
 
-This repository is currently private during development.
+```text
+src/profiler/
+src/analysis/
+tests/
+```
 
-Source code, experimental results, and project materials should not be made public without appropriate team/staff approval.
+Responsibilities:
 
-👥 Team
+* Stage-level timing
+* Profiling data structures
+* Inference profiling
+* Performance analysis
+* Bottleneck detection
+* Profiling validation
+* Profiling-related tests
 
-Member	            Responsibility
+---
 
-Pranali 	    Core Profiling & Performance Analysis
-Sharvani       LLM Serving & Backend Integration
-Chinmay        Metrics Pipeline & Dashboard
+## Sharvani — LLM Serving & Backend Integration
+
+Primary areas:
+
+```text
+serving/
+configs/
+```
+
+Responsibilities:
+
+* vLLM setup
+* Model serving
+* Inference workload
+* Serving configuration
+* Backend integration
+* Remote GPU serving environment
+
+---
+
+## Chinmay — Metrics Pipeline & Dashboard
+
+Primary areas:
+
+```text
+src/collectors/
+dashboard/
+results/
+```
+
+Responsibilities:
+
+* Metrics collection
+* Metrics processing
+* Dashboard integration
+* Visualization
+* Processed profiling results
+
+---
+
+# 📈 Dashboard Vision
+
+The final dashboard is intended to provide an easy-to-understand view of LLM performance.
+
+Possible dashboard sections include:
+
+### Request Overview
+
+* Total requests
+* End-to-end latency
+* TTFT
+* ITL / TPOT
+* Input tokens
+* Output tokens
+* Throughput
+
+### Stage-wise Performance
+
+```text
+Tokenization   → Latency
+Prefill        → Latency
+Decode         → Latency
+```
+
+### GPU & Memory
+
+* GPU utilization
+* GPU memory usage
+* Memory utilization
+* GPU activity
+
+### Bottleneck Analysis
+
+```text
+Top 1 → Bottleneck
+Top 2 → Bottleneck
+Top 3 → Bottleneck
+```
+
+Each bottleneck should provide supporting evidence from profiling data.
+
+### Cost
+
+* Approximate execution cost
+* Cost per request
+* Cost-related observations
+
+The dashboard should consume **processed profiling data** rather than requiring users to interpret raw profiler traces.
+
+---
+
+# 🧪 Profiling & Experimentation Strategy
+
+InferXray will use a controlled experimentation workflow.
+
+## Step 1 — Serving Validation
+
+* Configure remote GPU environment
+* Install required dependencies
+* Verify CUDA/PyTorch/vLLM
+* Start vLLM server
+* Verify successful inference
+
+---
+
+## Step 2 — Baseline Benchmark
+
+Capture basic serving metrics before detailed profiling.
+
+Example metrics:
+
+* TTFT
+* ITL / TPOT
+* End-to-end latency
+* Input tokens
+* Output tokens
+* Throughput
+
+---
+
+## Step 3 — Stage Profiling
+
+Measure:
+
+```text
+Tokenization
+     ↓
+Prefill
+     ↓
+Decode
+```
+
+and calculate their contribution to overall execution time.
+
+---
+
+## Step 4 — GPU Profiling
+
+Use appropriate profiling tools to investigate:
+
+* GPU utilization
+* CUDA kernels
+* Memory operations
+* CPU/GPU timeline
+* Memory behavior
+* Important performance-sensitive operations
+
+---
+
+## Step 5 — Performance Analysis
+
+Convert profiling information into structured metrics.
+
+Example:
+
+```text
+Stage
+Duration
+Percentage of Total Time
+GPU Utilization
+Memory Usage
+Important Operations
+```
+
+---
+
+## Step 6 — Bottleneck Detection
+
+Use the measured metrics to identify significant performance bottlenecks.
+
+The system should answer:
+
+```text
+Where is the bottleneck?
+Why is it occurring?
+What evidence supports it?
+What is its performance impact?
+```
+
+---
+
+# 🧠 Reference Research
+
+The primary reference paper for the project is:
+
+> **"Mind the Memory Gap: Unveiling GPU Bottlenecks in Large-Batch LLM Inference"**
+
+The paper investigates GPU bottlenecks in large-batch LLM inference using vLLM and NVIDIA profiling tools.
+
+The paper studies models including:
+
+* OPT-1.3B
+* OPT-2.7B
+* Llama-2-7B
+* Llama-2-13B
+
+and uses profiling tools such as:
+
+* NVIDIA Nsight Systems
+* NVIDIA Nsight Compute
+
+The paper reports memory-related performance behavior in large-batch decode attention workloads.
+
+InferXray will use this research as a reference point and will **measure the behavior of its own workloads rather than assuming that the same bottlenecks will occur**.
+
+---
+
+# 🧪 Model & Workload Strategy
+
+The project will initially validate the profiling pipeline using **one manageable reference model** before expanding the experiments.
+
+The broader experimental plan is to evaluate the reference models used in the selected research paper where the available remote compute environment allows it.
+
+This staged approach helps validate the complete pipeline before increasing model and workload complexity.
+
+---
+
+# 🗺️ Development Roadmap
+
+## Phase 1 — Project Setup
+
+* [x] Define project objective
+* [x] Finalize vLLM as serving stack
+* [x] Define team responsibilities
+* [x] Create GitHub repository
+* [x] Define initial architecture
+
+---
+
+## Phase 2 — Core Profiling Foundation
+
+* [x] Implement stage timer
+* [x] Create structured profiling result
+* [x] Calculate stage percentages
+* [x] Implement inference profiler
+* [x] Add automated tests
+
+---
+
+## Phase 3 — Remote Serving Environment
+
+* [ ] Select available remote GPU environment
+* [ ] Configure environment
+* [ ] Verify CUDA
+* [ ] Verify PyTorch
+* [ ] Verify vLLM
+* [ ] Deploy reference model
+* [ ] Run successful inference
+
+---
+
+## Phase 4 — Real Profiling
+
+* [ ] Capture baseline metrics
+* [ ] Measure stage-level latency
+* [ ] Collect GPU utilization
+* [ ] Collect GPU memory metrics
+* [ ] Capture CUDA profiling information
+* [ ] Analyze important operations/kernels
+
+---
+
+## Phase 5 — Bottleneck Analysis
+
+* [ ] Build performance-analysis pipeline
+* [ ] Identify stage-level bottlenecks
+* [ ] Analyze GPU/memory behavior
+* [ ] Generate Top-3 bottleneck report
+* [ ] Validate results across workloads
+
+---
+
+## Phase 6 — Multi-Model Experiments
+
+* [ ] Expand to reference models
+* [ ] Run controlled workloads
+* [ ] Compare performance
+* [ ] Analyze model-dependent behavior
+
+---
+
+## Phase 7 — Dashboard
+
+* [ ] Prepare processed metrics
+* [ ] Connect metrics to dashboard
+* [ ] Add latency visualizations
+* [ ] Add GPU/memory visualizations
+* [ ] Add bottleneck section
+* [ ] Add cost information
+
+---
+
+## Phase 8 — Final Validation
+
+* [ ] Validate profiling accuracy
+* [ ] Validate benchmark results
+* [ ] Add P95 latency analysis
+* [ ] Add cost estimation
+* [ ] Compare results with reference research
+* [ ] Finalize documentation
+
+---
+
+# 📅 6-Week Execution Plan
+
+| Week       | Main Focus                                                                |
+| ---------- | ------------------------------------------------------------------------- |
+| **Week 1** | Project setup, architecture, team responsibilities, profiling foundation  |
+| **Week 2** | Remote GPU environment, vLLM serving, reference model, baseline inference |
+| **Week 3** | Stage-level profiling and GPU/memory metric collection                    |
+| **Week 4** | Performance analysis and Top-3 bottleneck detection                       |
+| **Week 5** | Multi-model experiments and dashboard integration                         |
+| **Week 6** | Validation, P95/cost analysis, documentation and final integration        |
+
+The exact timeline may be adjusted based on remote compute availability and serving integration.
+
+---
+
+# 📌 Current Project Status
+
+### Completed
+
+* Project scope and objective defined
+* vLLM finalized as serving stack
+* Team responsibilities defined
+* Initial repository structure created
+* Core stage timing implemented
+* Structured profiling result implemented
+* Stage percentage calculation implemented
+* Basic inference profiler implemented
+* Automated tests implemented
+* Local profiler foundation validated
+
+### Current Local Test Status
+
+```text
+6 passed in 0.04s
+```
+
+Current tests validate the local profiling components and data structures.
+
+### Example Structured Profiling Output
+
+```json
+{
+  "stages": [
+    {
+      "stage": "tokenization",
+      "duration_ms": 2.0
+    },
+    {
+      "stage": "prefill",
+      "duration_ms": 40.0
+    },
+    {
+      "stage": "decode",
+      "duration_ms": 100.0
+    }
+  ],
+  "total_duration_ms": 142.0
+}
+```
+
+> **Important:** The above values are synthetic/local test values. They are not real vLLM profiling measurements.
+
+---
+
+# 🚧 Current Development Focus
+
+The next major step is to connect the existing profiling foundation with the actual LLM serving environment.
+
+Current focus:
+
+```text
+Remote GPU
+    ↓
+vLLM
+    ↓
+Reference Model
+    ↓
+Successful Inference
+    ↓
+Baseline Metrics
+    ↓
+Real Stage Profiling
+    ↓
+GPU Profiling
+    ↓
+Performance Analysis
+```
+
+Real LLM profiling, GPU metric collection, bottleneck detection, dashboard integration, and final cost/P95 analysis are still in progress.
+
+---
+
+# 💻 Local Development Environment
+
+The development laptop is primarily used for:
+
+* Python development
+* Profiling code development
+* Unit testing
+* Git/GitHub
+* Documentation
+* Project coordination
+
+Heavy LLM serving and detailed GPU profiling are intended to run on remote GPU infrastructure because the local GPU has limited VRAM.
+
+---
+
+# 🔬 Expected Final Outcome
+
+The final InferXray system should provide:
+
+### 1. Stage-Level Visibility
+
+Understand how much time is spent in:
+
+```text
+Tokenization
+Prefill
+Decode
+```
+
+### 2. GPU-Level Visibility
+
+Understand:
+
+* GPU utilization
+* GPU memory behavior
+* CUDA activity
+* Important kernels/operations
+
+### 3. Performance Analysis
+
+Connect stage-level and GPU-level measurements to understand performance behavior.
+
+### 4. Bottleneck Detection
+
+Automatically identify the most significant bottlenecks and generate a:
+
+```text
+Top-3 Bottleneck Report
+```
+
+### 5. Cost Awareness
+
+Estimate inference cost based on measured execution and hardware usage.
+
+### 6. Dashboard
+
+Present the profiling and analysis results in an accessible visual interface.
+
+---
+
+# 🎯 Final Goal
+
+InferXray aims to transform LLM performance analysis from:
+
+> **"The model is slow."**
+
+into:
+
+> **"This is where the time is spent, this is how the GPU and memory are behaving, and these are the major measured bottlenecks."**
+
+---
+
+# 📚 Documentation
+
+Project documentation will include:
+
+* Project architecture
+* Profiling methodology
+* Serving setup
+* Experiment configuration
+* Benchmark methodology
+* Metric definitions
+* Bottleneck detection methodology
+* Results
+* Analysis
+* Final observations
+
+---
+
+# 🔐 Repository
+
+The project repository is currently maintained as a **private GitHub repository** during development.
+
+Repository:
+
+**InferXray — Inference Cost & Latency Profiler for LLM Serving Stacks**
+
+---
+
+# 👥 Team
+
+| Name                  | Role                                  |
+| --------------------- | ------------------------------------- |
+| **Pranali Yelavikar** | Core Profiling & Performance Analysis |
+| **Sharvani**          | LLM Serving & Backend Integration     |
+| **Chinmay**           | Metrics Pipeline & Dashboard          |
+
+---
+
+## ⭐ InferXray
+
+**Measure. Analyze. Identify. Optimize.**
+
+```
+```

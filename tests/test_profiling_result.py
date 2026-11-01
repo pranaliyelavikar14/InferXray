@@ -30,3 +30,18 @@ def test_profiling_result_to_dict():
     assert data["stages"][0]["duration_ms"] == 2.0
     assert data["stages"][1]["stage"] == "prefill"
     assert data["stages"][2]["stage"] == "decode"
+
+
+def test_stage_percentages():
+    stages = [
+        StageTiming("tokenization", 2.0),
+        StageTiming("prefill", 40.0),
+        StageTiming("decode", 100.0),
+    ]
+
+    result = ProfilingResult(stages)
+    percentages = result.get_stage_percentages()
+
+    assert percentages["tokenization"] == 2.0 / 142.0 * 100
+    assert percentages["prefill"] == 40.0 / 142.0 * 100
+    assert percentages["decode"] == 100.0 / 142.0 * 100

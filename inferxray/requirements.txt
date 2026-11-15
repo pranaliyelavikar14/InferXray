@@ -1,0 +1,11 @@
+# Install PyTorch first (CUDA build from pytorch.org if you have a GPU, CPU build otherwise), then:
+transformers
+fastapi
+uvicorn
+httpx
+numpy
+prometheus-client
+nvidia-ml-py
+psutil
+matplotlib
+pytest

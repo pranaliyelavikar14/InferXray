@@ -1,6 +1,7 @@
 """Poisson load generator. Works with our server (native) or an OpenAI-style server such as vLLM (openai).
 Writes one JSON line per request (client-side e2e + server stage timings when available)."""
 import argparse, asyncio, json, random, time
+from pathlib import Path
 import httpx
 
 BASE = "The quick brown fox jumps over the lazy dog. "
@@ -26,6 +27,9 @@ async def one(client, a, prompt, out):
 
 
 async def main(a):
+    output_path = Path(a.out)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.unlink(missing_ok=True)
     rng = random.Random(a.seed)
     out, tasks = [], []
     async with httpx.AsyncClient(timeout=900) as client:
@@ -36,7 +40,7 @@ async def main(a):
             tasks.append(asyncio.create_task(one(client, a, prompt, out)))
             await asyncio.sleep(rng.expovariate(a.rps))
         await asyncio.gather(*tasks)
-    with open(a.out, "w") as f:
+    with output_path.open("w", encoding="utf-8") as f:
         for r in out:
             f.write(json.dumps(r) + "\n")
     bad = [r for r in out if not r["ok"]]

@@ -2,21 +2,74 @@
   "title": "InferXRay",
   "schemaVersion": 38,
   "panels": [
-    {"id":1,"type":"timeseries","title":"p95 latency per stage (s)","gridPos":{"x":0,"y":0,"w":12,"h":8},
+    {"id":1,"type":"timeseries","title":"p95 latency per stage (s)","description":"Shows the estimated 95th percentile latency for each measured server-side stage. Recent requests within the one-minute query window are required. Missing values during idle periods are expected.","gridPos":{"x":0,"y":0,"w":12,"h":8},
      "targets":[{"expr":"histogram_quantile(0.95, sum by (le, stage) (rate(llm_stage_seconds_bucket[1m])))","legendFormat":"{{stage}}"}]},
-    {"id":2,"type":"timeseries","title":"Mean time per stage (s)","gridPos":{"x":12,"y":0,"w":12,"h":8},
+    {"id":2,"type":"timeseries","title":"Mean time per stage (s)","description":"Shows the average time spent in each measured server-side stage. Recent requests within the one-minute query window are required. Missing values during idle periods are expected.","gridPos":{"x":12,"y":0,"w":12,"h":8},
      "targets":[{"expr":"sum by (stage) (rate(llm_stage_seconds_sum[1m])) / sum by (stage) (rate(llm_stage_seconds_count[1m]))","legendFormat":"{{stage}}"}]},
-    {"id":3,"type":"timeseries","title":"Time to first token p50 / p95 (s)","gridPos":{"x":0,"y":8,"w":12,"h":8},
+    {"id":3,"type":"timeseries","title":"Time to first token p50 / p95 (s)","description":"Shows the estimated p50 and p95 time to first token. Recent requests within the one-minute query window are required. Missing values during idle periods are expected.","gridPos":{"x":0,"y":8,"w":12,"h":8},
      "targets":[{"expr":"histogram_quantile(0.5, sum by (le) (rate(llm_ttft_seconds_bucket[1m])))","legendFormat":"p50"},
                 {"expr":"histogram_quantile(0.95, sum by (le) (rate(llm_ttft_seconds_bucket[1m])))","legendFormat":"p95"}]},
-    {"id":4,"type":"timeseries","title":"Decode time per token p95 (s)","gridPos":{"x":12,"y":8,"w":12,"h":8},
-     "targets":[{"expr":"histogram_quantile(0.95, sum by (le) (rate(llm_per_token_seconds_bucket[1m])))","legendFormat":"p95"}]},
-    {"id":5,"type":"timeseries","title":"GPU util % / in-flight requests / errors per s","description":"GPU utilization may be unavailable in mock or CPU mode. A zero GPU reading does not necessarily indicate an idle GPU.","gridPos":{"x":0,"y":16,"w":12,"h":8},
-     "targets":[{"expr":"llm_gpu_util_percent","legendFormat":"gpu util"},{"expr":"llm_inflight_requests","legendFormat":"in-flight"},
-                {"expr":"rate(llm_request_errors_total[1m])","legendFormat":"errors/s"}]},
-    {"id":6,"type":"timeseries","title":"GPU memory (GB) / power (W)","description":"GPU memory and power readings require supported GPU monitoring. Zero values may indicate unavailable GPU telemetry.","gridPos":{"x":12,"y":16,"w":12,"h":8},
-     "targets":[{"expr":"llm_gpu_mem_used_bytes/1e9","legendFormat":"mem GB"},{"expr":"llm_gpu_power_watts","legendFormat":"power W"}]},
-    {"id":7,"type":"stat","title":"Estimated Cost per 1M Tokens (USD)","description":"Estimated cost assuming $2 per GPU-hour, based on recent token throughput. Mock-mode estimates are hypothetical. No estimate is displayed when throughput is zero.","gridPos":{"x":0,"y":24,"w":12,"h":6},
+    {"id":4,"type":"timeseries","title":"Average Decode Time per Token (p95)",
+ "description":"95th percentile of per-request average decode time per generated token. This metric does not measure individual inter-token latency. Recent requests within the one-minute query window are required. Missing values during idle periods are expected.",
+ "gridPos":{"x":12,"y":8,"w":12,"h":8},
+ "fieldConfig":{"defaults":{"unit":"s","min":0},"overrides":[]},
+ "targets":[{"expr":"histogram_quantile(0.95, sum by (le) (rate(llm_per_token_seconds_bucket[1m])))","legendFormat":"p95"}]},
+    {"id":5,"type":"timeseries","title":"GPU Utilization / In-flight Requests / Error Rate",
+ "description":"Each metric uses an independent axis. GPU utilization may be unavailable in mock or CPU mode. A zero GPU reading does not necessarily indicate an idle GPU.",
+ "gridPos":{"x":0,"y":16,"w":12,"h":8},
+ "fieldConfig":{
+   "defaults":{},
+   "overrides":[
+     {"matcher":{"id":"byName","options":"gpu util"},
+      "properties":[
+        {"id":"unit","value":"percent"},
+        {"id":"min","value":0},
+        {"id":"max","value":100},
+        {"id":"custom.axisPlacement","value":"left"},
+        {"id":"custom.axisLabel","value":"GPU Utilization (%)"}
+      ]},
+     {"matcher":{"id":"byName","options":"in-flight"},
+      "properties":[
+        {"id":"unit","value":"suffix: requests"},
+        {"id":"min","value":0},
+        {"id":"custom.axisPlacement","value":"right"},
+        {"id":"custom.axisLabel","value":"In-flight Requests"}
+      ]},
+     {"matcher":{"id":"byName","options":"errors/s"},
+      "properties":[
+        {"id":"unit","value":"suffix: errors/s"},
+        {"id":"min","value":0},
+        {"id":"custom.axisPlacement","value":"right"},
+        {"id":"custom.axisLabel","value":"Errors/sec"}
+      ]}
+   ]
+ },
+ "targets":[{"expr":"llm_gpu_util_percent","legendFormat":"gpu util"},{"expr":"llm_inflight_requests","legendFormat":"in-flight"},
+            {"expr":"rate(llm_request_errors_total[1m])","legendFormat":"errors/s"}]},
+    {"id":6,"type":"timeseries","title":"GPU Memory Usage / Power Consumption",
+ "description":"GPU memory and power use independent axes. GPU readings require supported GPU monitoring. Zero values may indicate unavailable GPU telemetry.",
+ "gridPos":{"x":12,"y":16,"w":12,"h":8},
+ "fieldConfig":{
+   "defaults":{},
+   "overrides":[
+     {"matcher":{"id":"byName","options":"mem GB"},
+      "properties":[
+        {"id":"unit","value":"suffix: GB"},
+        {"id":"min","value":0},
+        {"id":"custom.axisPlacement","value":"left"},
+        {"id":"custom.axisLabel","value":"GPU Memory (GB)"}
+      ]},
+     {"matcher":{"id":"byName","options":"power W"},
+      "properties":[
+        {"id":"unit","value":"suffix: W"},
+        {"id":"min","value":0},
+        {"id":"custom.axisPlacement","value":"right"},
+        {"id":"custom.axisLabel","value":"GPU Power (W)"}
+      ]}
+   ]
+ },
+ "targets":[{"expr":"llm_gpu_mem_used_bytes/1e9","legendFormat":"mem GB"},{"expr":"llm_gpu_power_watts","legendFormat":"power W"}]},
+    {"id":7,"type":"stat","title":"Estimated Cost per 1M Tokens (USD)","description":"Estimated cost per 1M generated tokens based on recent token throughput, assuming one GPU at $2 per GPU-hour. This is a hypothetical estimate in mock or CPU mode, not actual cloud billing or invoice cost. Recent token-generating traffic is required. This panel may display No data when token throughput is zero over the last two minutes.","gridPos":{"x":0,"y":24,"w":12,"h":6},
      "targets":[{"expr":"(2 * 1000000 / 3600) / (rate(llm_generated_tokens_total[2m]) > 0)","instant":true,"range":false}]},
     {"id":8,"type":"stat","title":"Total Requests","gridPos":{"x":12,"y":24,"w":6,"h":6},
  "fieldConfig":{"defaults":{"color":{"mode":"fixed","fixedColor":"blue"},"decimals":0},"overrides":[]},
@@ -30,19 +83,23 @@
      "targets":[{"expr":"sum(rate(llm_requests_total[2m]))","legendFormat":"Requests/s"}]},
     {"id":11,"type":"timeseries","title":"Token Throughput (tokens/s)","gridPos":{"x":12,"y":30,"w":12,"h":8},
      "targets":[{"expr":"sum(rate(llm_generated_tokens_total[2m]))","legendFormat":"Tokens/s"}]},
-    {"id":12,"type":"bargauge","title":"Stage-wise Latency Contribution (%)","gridPos":{"x":0,"y":38,"w":12,"h":8},
-     "fieldConfig":{"defaults":{"unit":"percent","min":0,"max":100},"overrides":[]},
-     "options":{"orientation":"horizontal"},
-     "targets":[{"expr":"100 * sum by (stage) (rate(llm_stage_seconds_sum[2m])) / on() group_left() (sum(rate(llm_stage_seconds_sum[2m])) > 0)","legendFormat":"{{stage}}","instant":true,"range":false}]},
-    {"id":13,"type":"bargauge","title":"Top 3 Latency Contributors (%)","gridPos":{"x":12,"y":38,"w":12,"h":8},
-     "fieldConfig":{"defaults":{"unit":"percent","min":0,"max":100},"overrides":[]},
-     "options":{"orientation":"horizontal"},
-     "targets":[{"expr":"topk(3, 100 * sum by (stage) (rate(llm_stage_seconds_sum[2m])) / on() group_left() (sum(rate(llm_stage_seconds_sum[2m])) > 0))","legendFormat":"{{stage}}","instant":true,"range":false}]},
+    {"id":12,"type":"bargauge","title":"Server-Side Stage Time Contribution (%)",
+ "description":"Relative share of accumulated measured server-side stage durations over the last two minutes. This is not an end-to-end latency breakdown. Concurrent requests may have overlapping execution times. Recent requests within the two-minute query window are required. No data during idle periods is expected.",
+ "gridPos":{"x":0,"y":38,"w":12,"h":8},
+ "fieldConfig":{"defaults":{"unit":"percent","min":0,"max":100},"overrides":[]},
+ "options":{"orientation":"horizontal"},
+ "targets":[{"expr":"100 * sum by (stage) (rate(llm_stage_seconds_sum[2m])) / on() group_left() (sum(rate(llm_stage_seconds_sum[2m])) > 0)","legendFormat":"{{stage}}","instant":true,"range":false}]},
+    {"id":13,"type":"bargauge","title":"Top 3 Server-Side Stage Time Contributors (%)",
+ "description":"Displays the three largest contributors to accumulated measured server-side stage durations over the last two minutes. These percentages represent relative stage time shares, not an end-to-end latency breakdown. Recent requests within the two-minute query window are required. No data during idle periods is expected.",
+ "gridPos":{"x":12,"y":38,"w":12,"h":8},
+ "fieldConfig":{"defaults":{"unit":"percent","min":0,"max":100},"overrides":[]},
+ "options":{"orientation":"horizontal"},
+ "targets":[{"expr":"topk(3, 100 * sum by (stage) (rate(llm_stage_seconds_sum[2m])) / on() group_left() (sum(rate(llm_stage_seconds_sum[2m])) > 0))","legendFormat":"{{stage}}","instant":true,"range":false}]},
     {"id":14,"type":"stat","title":"Backend Metrics Connection","gridPos":{"x":0,"y":46,"w":8,"h":6},
      "fieldConfig":{"defaults":{"mappings":[{"type":"value","options":{"0":{"text":"OFFLINE","color":"red"},"1":{"text":"ONLINE","color":"green"}}}]},"overrides":[]},
      "options":{"colorMode":"value","graphMode":"none"},
      "targets":[{"expr":"up{job=\"llm_server\"}","instant":true,"range":false}]},
     {"id":15,"type":"text","title":"GPU Telemetry and Cost Information","gridPos":{"x":8,"y":46,"w":16,"h":6},
-     "options":{"mode":"markdown","content":"GPU readings require supported GPU monitoring. Zero readings may indicate unavailable telemetry. Cost estimates assume a GPU rental rate of $2 per hour and are hypothetical in mock or CPU mode."}}
+     "options":{"mode":"markdown","content":"**GPU Telemetry Warning:** GPU monitoring requires supported NVML. Zero readings may indicate unavailable or unsupported telemetry, not an idle GPU. GPU readings in mock or CPU mode must not be interpreted as real GPU inference measurements.\n\n**Cost Assumptions:** One GPU at $2 per GPU-hour. Estimated costs are not actual cloud billing or invoice costs.\n\n**Warning:** Cost estimates are hypothetical in mock or CPU mode."}}
   ]
 }

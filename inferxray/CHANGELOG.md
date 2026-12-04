@@ -1,0 +1,12 @@
+# Changelog (review fixes)
+- 4xx rejections now counted in `llm_request_rejected_total`; `llm_request_errors_total` documented as server-side (5xx) only. 500 behaviour unchanged.
+- Windows-compatible peak memory (peak working set); `null`/"unavailable" instead of a misleading 0.
+- `BACKEND` and `DEVICE` validated with clear errors (invalid value, CUDA requested but unavailable).
+- Honest labels: approximate server-side TTFT, average decode time per token, estimated KV cache, estimated cost, network_other explanation.
+- Report: failed requests, benchmark configuration (model, workload, seed, concurrency, device, date, GPU price), assumptions section, mock warning.
+- Stale `memory.json` / `profile_top_ops.txt` / `trace.json` can no longer leak into a new report.
+- Empty, malformed and zero-token inputs handled without crashing.
+- Collection/profiling failures are recorded in `collect_status.json`, shown in the report, and make `run_all` finish with warnings (exit code 3).
+- `/profile`: HTTP 501 on mock; trace path returned only when a trace file exists.
+- Cross-platform runners: `python -m scripts.run_all`, `scripts.smoke_test`, `scripts.clean_results` (work in Windows cmd).
+- FastAPI built-in OpenTelemetry layer disabled (fixes 'get_logger() takes 1 positional argument' crash on new FastAPI + opentelemetry-api 1.46); regression test added (tests/test_otel_compat.py).

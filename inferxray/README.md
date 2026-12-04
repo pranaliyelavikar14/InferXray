@@ -4,24 +4,34 @@ InferXRay shows where an LLM request spends its time and money. It includes an i
 memory breakdown, torch.profiler deep dive, load sweeps, vLLM comparison hooks, injected-bottleneck validation, overhead test,
 Prometheus/Grafana dashboard.
 
-## Quick start
-```bash
-python3 -m venv .venv && source .venv/bin/activate
-pip install torch --index-url https://download.pytorch.org/whl/cpu   # or the CUDA build from pytorch.org
-pip install -r requirements.txt
-python -m scripts.check_env          # RAM / disk / GPU check
-bash scripts/smoke_test.sh           # ~2 min, simulated model, proves the pipeline works (NOT real results)
-find results -type f ! -name .gitkeep -delete
-bash scripts/run_all.sh              # REAL run: server + load + memory + profiler + report
+## Quick start (Windows cmd, Linux, macOS)
 ```
+python -m venv .venv
+.venv\Scripts\activate            (Windows cmd)        source .venv/bin/activate   (Linux/macOS)
+pip install torch                   (CUDA build from pytorch.org if you have an NVIDIA GPU)
+pip install -r requirements.txt
+python -m scripts.check_env
+python -m pytest -q
+python -m scripts.smoke_test        (~2 min, SIMULATED model, proves the pipeline works, NOT real results)
+python -m scripts.clean_results     (delete the fake outputs)
+python -m scripts.run_all           (REAL run: server + load + memory + profiler + report)
+```
+Exit codes of `run_all`: 0 = ok, 1 = failed (no successful requests), 3 = finished WITH WARNINGS (memory/profiler collection failed).
 
 ## Real experiments
-```bash
-RPS=0.5 DUR=40 MAXNEW=8 REPS=3 python -m experiments.run_experiments validate
-RPS=0.5 DUR=40 MAXNEW=8 REPS=3 python -m experiments.run_experiments overhead
+Linux/macOS: `RPS=0.5 DUR=40 MAXNEW=8 REPS=3 python -m experiments.run_experiments validate`
+Windows cmd:
+```
+set RPS=0.5
+set DUR=40
+set MAXNEW=8
+set REPS=3
+python -m experiments.run_experiments validate
+python -m experiments.run_experiments overhead
 python -m experiments.sweep --rps 0.1 0.2 0.4 --duration 40 --max-new 8 --label ours
 ```
-Outputs go to `results/` (report.md, stage_share.png, validation.json, overhead.json, sweep_ours.png/json, memory.json, profile_top_ops.txt, trace.json).
+Outputs go to `results/` (report.md, stage_share.png, validation.json, overhead.json, sweep_ours.png/json, memory.json, profile_top_ops.txt, trace.json, collect_status.json).
+Read `docs/METRICS.md` for what each metric really means.
 
 ## Compare with vLLM (needs a GPU machine with vLLM; optional)
 ```bash
@@ -41,7 +51,7 @@ BACKEND=hf|mock, MODEL_NAME, DEVICE, MAX_CONCURRENCY, PROFILER_ENABLED, MAX_NEW_
 INJECT_SLOW_TOKENIZER_MS, INJECT_CPU_PREPROCESS_MS.
 
 ## Honesty rules
-Mock-backend numbers are never real results. Say whether results are CPU or GPU. See docs/METHODOLOGY.md for limits.
+Mock-backend numbers are never real results (see docs/METRICS.md). Say whether results are CPU or GPU. See docs/METHODOLOGY.md for limits.
 
 ## Structure
 server/ loadgen/ analyzer/ experiments/ scripts/ tests/ dashboards/ docker/ docs/ results/

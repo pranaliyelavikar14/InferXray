@@ -1,6 +1,6 @@
 """Poisson load generator. Works with our server (native) or an OpenAI-style server such as vLLM (openai).
 Writes one JSON line per request (client-side e2e + server stage timings when available)."""
-import argparse, asyncio, json, random, time
+import argparse, asyncio, datetime, json, os, random, sys, time
 import httpx
 
 BASE = "The quick brown fox jumps over the lazy dog. "
@@ -28,6 +28,13 @@ async def one(client, a, prompt, out):
 async def main(a):
     rng = random.Random(a.seed)
     out, tasks = [], []
+    started = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+    server_info = None
+    if a.api == "native":
+        try:
+            server_info = httpx.get(a.url + "/health", timeout=10).json()
+        except Exception:
+            server_info = None
     async with httpx.AsyncClient(timeout=900) as client:
         await one(client, a, "warm up", [])  # warm-up request, not recorded
         t_origin = time.time()
@@ -40,11 +47,16 @@ async def main(a):
         for r in out:
             f.write(json.dumps(r) + "\n")
     bad = [r for r in out if not r["ok"]]
+    meta = {"date_utc": started, "seed": a.seed, "target_rps": a.rps, "duration_s": a.duration,
+            "max_new_tokens": a.max_new, "prompt_mix": a.mix, "api": a.api, "url": a.url,
+            "model_arg": a.model or None, "server": server_info, "requests": len(out), "failed": len(bad)}
+    json.dump(meta, open(os.path.splitext(a.out)[0] + ".meta.json", "w"), indent=2)
     print(f"wrote {len(out)} records to {a.out} ({len(bad)} failed)")
     if bad:
         print("first error:", bad[0]["error"])
     if out and len(bad) == len(out):
-        print("ALL requests failed: is the server running? See results/server.log")
+        print("ALL requests failed: is the server running? See the server log in results/")
+        sys.exit(1)
 
 
 if __name__ == "__main__":

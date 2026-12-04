@@ -10,9 +10,11 @@ INJECT_SLOW_TOKENIZER_MS, INJECT_CPU_PREPROCESS_MS (bottleneck injection for val
 import asyncio
 import json
 import os
+import tempfile
 import threading
 import time
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from prometheus_client import Counter, Gauge, Histogram, make_asgi_app
@@ -45,8 +47,13 @@ GPU_UTIL = Gauge("llm_gpu_util_percent", "GPU utilization")
 GPU_MEM = Gauge("llm_gpu_mem_used_bytes", "GPU memory used")
 GPU_POWER = Gauge("llm_gpu_power_watts", "GPU power draw")
 
+GPU_UTIL.set(float("nan"))
+GPU_MEM.set(float("nan"))
+GPU_POWER.set(float("nan"))
+
 backend = make_backend()
 sem = None
+profile_lock = None
 log_lock = threading.Lock()
 
 
@@ -56,22 +63,36 @@ def _gpu_poller():
         pynvml.nvmlInit()
         h = pynvml.nvmlDeviceGetHandleByIndex(0)
     except Exception:
-        return  # no NVIDIA GPU: gauges simply stay empty
+        return
+
     while True:
         try:
             GPU_UTIL.set(pynvml.nvmlDeviceGetUtilizationRates(h).gpu)
+        except Exception:
+            GPU_UTIL.set(float("nan"))
+
+        try:
             GPU_MEM.set(pynvml.nvmlDeviceGetMemoryInfo(h).used)
+        except Exception:
+            GPU_MEM.set(float("nan"))
+
+        try:
             GPU_POWER.set(pynvml.nvmlDeviceGetPowerUsage(h) / 1000)
         except Exception:
-            pass
+            GPU_POWER.set(float("nan"))
+
         time.sleep(1)
 
 
 @asynccontextmanager
 async def lifespan(app):
-    global sem
+    global sem, profile_lock
     sem = asyncio.Semaphore(MAX_CONC)
-    if PROFILER_ON:
+    profile_lock = asyncio.Lock()
+
+    (Path(RESULTS_DIR) / "trace.json").unlink(missing_ok=True)
+
+    if PROFILER_ON and backend.name == "hf" and str(backend.device).split(":")[0] == "cuda":
         threading.Thread(target=_gpu_poller, daemon=True).start()
     yield
 
@@ -115,14 +136,46 @@ def memory():
 
 @app.post("/profile")
 async def profile(req: GenReq):
-    """Runs ONE request under torch.profiler and returns the top operators (deep-dive mode)."""
     if not PROFILE_ENDPOINT:
         raise HTTPException(404, "profile endpoint disabled")
-    ids, _, _ = await asyncio.to_thread(prepare, req.prompt)
-    trace = os.path.join(RESULTS_DIR, "trace.json")
-    async with sem:
-        table = await asyncio.to_thread(backend.profile, ids, min(req.max_new_tokens, 16), trace)
-    return {"top_ops": table, "chrome_trace": trace}
+
+    async with profile_lock:
+        trace = os.path.join(RESULTS_DIR, "trace.json")
+        Path(trace).unlink(missing_ok=True)
+
+        if backend.name == "mock":
+            return {
+                "profiling_available": False,
+                "top_ops": "Profiling is not available with the mock backend.",
+                "chrome_trace": None
+            }
+
+        ids, _, _ = await asyncio.to_thread(prepare, req.prompt)
+
+        async with sem:
+            with tempfile.TemporaryDirectory(dir=RESULTS_DIR) as temp_dir:
+                temp_trace = os.path.join(temp_dir, "trace.json")
+
+                table = await asyncio.to_thread(
+                    backend.profile,
+                    ids,
+                    min(req.max_new_tokens, 16),
+                    temp_trace
+                )
+
+                trace_available = (
+                    os.path.isfile(temp_trace)
+                    and os.path.getsize(temp_trace) > 0
+                )
+
+                if trace_available:
+                    os.replace(temp_trace, trace)
+
+        return {
+            "profiling_available": trace_available,
+            "top_ops": table,
+            "chrome_trace": trace if trace_available else None
+        }
 
 
 @app.post("/generate")

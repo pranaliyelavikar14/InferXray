@@ -1,9 +1,7 @@
-import os, sys, tempfile, types
+import os, sys, threading, types
 import pytest
 
-_tmp = tempfile.mkdtemp()
-os.environ.update({"BACKEND": "mock", "RESULTS_DIR": _tmp, "SPAN_LOG": os.path.join(_tmp, "spans.jsonl"),
-                   "MOCK_DECODE_PER_TOKEN_S": "0.001"})
+# Environment (BACKEND=mock, private RESULTS_DIR / SPAN_LOG) is prepared and restored by tests/conftest.py.
 from fastapi.testclient import TestClient
 from prometheus_client import REGISTRY
 import server.app as appmod
@@ -18,7 +16,7 @@ def val(name):
 def test_endpoints_and_valid_request():
     with TestClient(app) as c:
         h = c.get("/health").json()
-        assert h["backend"] == "mock" and h["supports_profiling"] is False
+        assert h["backend"] == "mock" and h["supports_profiling"] is False and h["gpu_index"] is None
         r = c.post("/generate", json={"prompt": "hello world", "max_new_tokens": 5})
         assert r.status_code == 200
         d = r.json()
@@ -132,3 +130,25 @@ def test_windows_peak_memory_unavailable_is_none_not_zero(monkeypatch):
     _fake_psutil(monkeypatch)  # no peak_wset attribute
     monkeypatch.setattr(backends.sys, "platform", "win32")
     assert backends.peak_rss_bytes() is None
+
+
+def test_gpu_poller_is_started_for_the_model_gpu_and_stopped_on_shutdown(monkeypatch):
+    seen = {}
+
+    def fake_poller(stop, gpu_index, util, mem, power):
+        seen["gpu_index"] = gpu_index
+        seen["started"] = True
+        stop.wait(30)          # blocks until the server asks it to stop
+        seen["stopped"] = True
+
+    class OnGpu1(backends.MockBackend):
+        gpu_index = 1
+
+    monkeypatch.setattr(appmod, "run_poller", fake_poller)
+    monkeypatch.setattr(appmod, "backend", OnGpu1())
+    monkeypatch.setattr(appmod, "PROFILER_ON", True)
+    with TestClient(app) as c:
+        assert c.get("/health").json()["gpu_index"] == 1
+        assert seen.get("started") and seen["gpu_index"] == 1   # the configured GPU, not always GPU 0
+    assert seen.get("stopped")                                  # shutdown stopped it (no leaked thread)
+    assert not [t for t in threading.enumerate() if t.name == "gpu-poller"]

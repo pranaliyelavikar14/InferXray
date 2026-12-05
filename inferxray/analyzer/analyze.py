@@ -1,5 +1,5 @@
 """Ranks latency bottlenecks, computes TTFT / per-token latency / goodput / cost, and localises regressions."""
-import argparse, json, os
+import argparse, json, math, os, sys
 from collections import Counter
 import numpy as np
 
@@ -16,7 +16,8 @@ ADVICE = {
 
 
 def _is_num(x):
-    return isinstance(x, (int, float)) and not isinstance(x, bool)
+    """A real, finite number (no bool, NaN or infinity)."""
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
 
 
 def load_run(path):
@@ -43,11 +44,13 @@ def load_run(path):
                 errors.append(str(r.get("error", "") or "unknown error"))
                 continue
             r.setdefault("tokens", 0)
-            if not isinstance(r.get("stages"), dict):
-                r["stages"] = {}
-            if not all(_is_num(r.get(k)) for k in ("e2e_s", "t_start", "t_end", "tokens")):
+            if not all(_is_num(r.get(k)) for k in ("e2e_s", "t_start", "t_end", "tokens")) \
+                    or r["e2e_s"] < 0 or r["tokens"] < 0 or r["t_end"] < r["t_start"]:
                 malformed += 1
                 continue
+            # stage timings: keep only real, non-negative numbers (a bad value becomes "missing", never a crash)
+            st = r.get("stages")
+            r["stages"] = {k: v for k, v in st.items() if _is_num(v) and v >= 0} if isinstance(st, dict) else {}
             ok.append(r)
     return {"ok": ok, "failed": failed, "malformed": malformed,
             "top_errors": Counter(errors).most_common(3), "total": len(ok) + failed}
@@ -65,6 +68,10 @@ def _pct(a, q):
 def analyze(records, gpu_price_per_hr=2.0, sla_s=10.0, failed=0):
     if not records:
         raise ValueError("no successful requests to analyse")
+    if not _is_num(gpu_price_per_hr) or gpu_price_per_hr < 0:
+        raise ValueError("gpu_price_per_hr must be a number >= 0, got %r" % (gpu_price_per_hr,))
+    if not _is_num(sla_s) or sla_s <= 0:
+        raise ValueError("sla_s must be a number > 0, got %r" % (sla_s,))
     n = len(records)
     e2e = np.array([r["e2e_s"] for r in records])
     wall = max(max(r["t_end"] for r in records) - min(r["t_start"] for r in records), 1e-9)
@@ -123,5 +130,8 @@ if __name__ == "__main__":
     p.add_argument("--gpu-price", type=float, default=2.0, help="USD per GPU hour")
     p.add_argument("--sla", type=float, default=10.0, help="end-to-end SLA in seconds")
     a = p.parse_args()
-    run = load_run(a.path)
-    print(json.dumps(analyze(run["ok"], a.gpu_price, a.sla, run["failed"]), indent=2))
+    try:
+        run = load_run(a.path)
+        print(json.dumps(analyze(run["ok"], a.gpu_price, a.sla, run["failed"]), indent=2))
+    except (OSError, ValueError) as e:
+        sys.exit("ERROR: %s" % e)

@@ -4,7 +4,7 @@ Stages: preprocess -> tokenize -> queue_wait -> prefill -> decode -> detokenize.
 Network/other time is computed client-side (client e2e minus server stages).
 
 Env vars: BACKEND (hf|mock), MODEL_NAME, DEVICE, MAX_CONCURRENCY, PROFILER_ENABLED, SPAN_LOG, RESULTS_DIR,
-MAX_NEW_TOKENS_CAP, MAX_PROMPT_TOKENS, ENABLE_PROFILE_ENDPOINT,
+MAX_NEW_TOKENS_CAP, MAX_PROMPT_TOKENS, ENABLE_PROFILE_ENDPOINT, CUDA_VISIBLE_DEVICES (GPU metrics follow the model's GPU),
 INJECT_SLOW_TOKENIZER_MS, INJECT_CPU_PREPROCESS_MS (bottleneck injection for validation).
 """
 import asyncio
@@ -20,15 +20,17 @@ from prometheus_client import Counter, Gauge, Histogram, make_asgi_app
 from pydantic import BaseModel
 
 from server.backends import make_backend
+from server.config import env_float, env_int
+from server.gpu import run_poller
 
 PROFILER_ON = os.getenv("PROFILER_ENABLED", "1") == "1"
-MAX_CONC = int(os.getenv("MAX_CONCURRENCY", "4"))
-INJECT_SLOW_TOK_MS = float(os.getenv("INJECT_SLOW_TOKENIZER_MS", "0"))
-INJECT_CPU_PRE_MS = float(os.getenv("INJECT_CPU_PREPROCESS_MS", "0"))
+MAX_CONC = env_int("MAX_CONCURRENCY", 4, minimum=1)  # 0 would block every request forever
+INJECT_SLOW_TOK_MS = env_float("INJECT_SLOW_TOKENIZER_MS", 0.0, minimum=0)
+INJECT_CPU_PRE_MS = env_float("INJECT_CPU_PREPROCESS_MS", 0.0, minimum=0)
 RESULTS_DIR = os.getenv("RESULTS_DIR", "results")
 SPAN_LOG = os.getenv("SPAN_LOG", os.path.join(RESULTS_DIR, "spans.jsonl"))
-MAX_NEW_CAP = int(os.getenv("MAX_NEW_TOKENS_CAP", "256"))
-MAX_PROMPT_TOKENS = int(os.getenv("MAX_PROMPT_TOKENS", "1024"))
+MAX_NEW_CAP = env_int("MAX_NEW_TOKENS_CAP", 256, minimum=1)
+MAX_PROMPT_TOKENS = env_int("MAX_PROMPT_TOKENS", 1024, minimum=1)
 PROFILE_ENDPOINT = os.getenv("ENABLE_PROFILE_ENDPOINT", "1") == "1"
 os.makedirs(RESULTS_DIR, exist_ok=True)
 os.makedirs(os.path.dirname(SPAN_LOG) or ".", exist_ok=True)
@@ -56,30 +58,21 @@ sem = None
 log_lock = threading.Lock()
 
 
-def _gpu_poller():
-    try:
-        import pynvml
-        pynvml.nvmlInit()
-        h = pynvml.nvmlDeviceGetHandleByIndex(0)
-    except Exception:
-        return  # no NVIDIA GPU: gauges simply stay empty
-    while True:
-        try:
-            GPU_UTIL.set(pynvml.nvmlDeviceGetUtilizationRates(h).gpu)
-            GPU_MEM.set(pynvml.nvmlDeviceGetMemoryInfo(h).used)
-            GPU_POWER.set(pynvml.nvmlDeviceGetPowerUsage(h) / 1000)
-        except Exception:
-            pass
-        time.sleep(1)
-
-
 @asynccontextmanager
 async def lifespan(app):
     global sem
     sem = asyncio.Semaphore(MAX_CONC)
-    if PROFILER_ON:
-        threading.Thread(target=_gpu_poller, daemon=True).start()
-    yield
+    stop, thread = threading.Event(), None
+    if PROFILER_ON:  # polls the GPU the model really runs on; does nothing for the CPU / mock backend
+        thread = threading.Thread(target=run_poller, daemon=True, name="gpu-poller",
+                                  args=(stop, getattr(backend, "gpu_index", None), GPU_UTIL, GPU_MEM, GPU_POWER))
+        thread.start()
+    try:
+        yield
+    finally:
+        stop.set()  # clean shutdown: the poller closes NVML and exits
+        if thread is not None:
+            thread.join(timeout=5)
 
 
 def make_app():
@@ -122,7 +115,7 @@ def prepare(prompt: str):
 @app.get("/health")
 def health():
     return {"ok": True, "backend": backend.name, "model": backend.model_name, "device": backend.device,
-            "max_concurrency": MAX_CONC, "profiler": PROFILER_ON, "supports_profiling": backend.supports_profiling}
+            "gpu_index": getattr(backend, "gpu_index", None), "max_concurrency": MAX_CONC, "profiler": PROFILER_ON, "supports_profiling": backend.supports_profiling}
 
 
 @app.get("/memory")

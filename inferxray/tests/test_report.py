@@ -29,6 +29,9 @@ def write_run(tmp, n=10, tokens=8, backend="hf", failed=0, extra_lines=()):
 def build(tmp, run, *args):
     out = tmp / "report.md"
     rc = report_main([str(run), "--out", str(out), *args])
+    if rc == 2:   # no successful requests: written to report.failed.md so a previous valid report is never replaced
+        assert not out.exists()
+        out = tmp / "report.failed.md"
     return rc, out.read_text()
 
 

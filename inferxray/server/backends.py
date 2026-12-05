@@ -1,10 +1,36 @@
 """Model backends. 'hf' = real Hugging Face model. 'mock' = simulated model (sleeps) for fast pipeline tests.
 Mock results must NEVER be used as real results in the report."""
+import contextlib
 import os
+import re
 import sys
 import time
 
 VALID_BACKENDS = ("hf", "mock")
+_CUDA_RE = re.compile(r"^cuda:(\d+)$")
+
+
+def parse_device(device, torch):
+    """Validates DEVICE and returns 'cpu' or an explicit 'cuda:N'. `device=None` means auto (CUDA if available).
+    Raises ValueError for an invalid value and RuntimeError when CUDA (or that GPU index) is not available."""
+    cuda = torch.cuda
+    if device is None:
+        return "cuda:%d" % cuda.current_device() if cuda.is_available() else "cpu"
+    d = str(device).strip().lower()
+    if d == "cpu":
+        return "cpu"
+    if d == "cuda" or _CUDA_RE.match(d):
+        if not cuda.is_available():
+            raise RuntimeError("DEVICE=%s was requested but CUDA is not available on this machine. "
+                               "Install a CUDA build of PyTorch and an NVIDIA driver, or use DEVICE=cpu." % device)
+        if d == "cuda":
+            return "cuda:%d" % cuda.current_device()
+        n, count = int(d.split(":")[1]), cuda.device_count()
+        if n >= count:
+            raise RuntimeError("DEVICE=%s was requested but only %d CUDA device(s) are visible (valid: cuda:0 to cuda:%d)."
+                               % (device, count, count - 1))
+        return d
+    raise ValueError("Invalid DEVICE=%r; expected 'cpu', 'cuda' or 'cuda:N'." % device)
 
 
 def rss_bytes():
@@ -45,6 +71,8 @@ def peak_rss_bytes():
 class MockBackend:
     name = "mock"
     device = "mock"
+    device_index = None
+    gpu_index = None  # the mock backend never uses a GPU
     model_name = "mock-model"
     supports_profiling = False
 
@@ -85,17 +113,10 @@ class HFBackend:
     def __init__(self, model_name, device=None):
         import torch
         self.torch = torch
-        if device is None:
-            device = "cuda" if torch.cuda.is_available() else "cpu"
-        elif device == "cuda" or device.startswith("cuda:"):
-            if not torch.cuda.is_available():
-                raise RuntimeError("DEVICE=%s was requested but CUDA is not available on this machine. "
-                                   "Install a CUDA build of PyTorch and an NVIDIA driver, or use DEVICE=cpu." % device)
-        elif device != "cpu":
-            raise ValueError("Invalid DEVICE=%r; expected 'cpu', 'cuda' or 'cuda:N'." % device)
+        self.device = parse_device(device, torch)  # validated BEFORE the slow model download / load
+        self.device_index = int(self.device.split(":")[1]) if self.device.startswith("cuda") else None
         from transformers import AutoModelForCausalLM, AutoTokenizer
         self.model_name = model_name
-        self.device = device
         self.tokenizer = AutoTokenizer.from_pretrained(model_name)
         dtype = torch.float16 if self.is_cuda else torch.float32
         try:
@@ -103,6 +124,18 @@ class HFBackend:
         except TypeError:  # older transformers
             model = AutoModelForCausalLM.from_pretrained(model_name, torch_dtype=dtype)
         self.model = model.to(self.device).eval()
+
+    @property
+    def gpu_index(self):
+        """CUDA index of the GPU this backend runs on, or None on CPU (used by the GPU metrics poller)."""
+        return self.device_index
+
+    def _device_ctx(self):
+        """Makes the configured GPU the current CUDA device for THIS thread. Requests run in worker threads, and a new
+        thread starts on cuda:0, so synchronize / memory queries must be pinned to the configured device."""
+        if self.is_cuda:
+            return self.torch.cuda.device(self.device_index)
+        return contextlib.nullcontext()
 
     @property
     def is_cuda(self):
@@ -116,11 +149,11 @@ class HFBackend:
 
     def _sync(self):
         if self.is_cuda:
-            self.torch.cuda.synchronize()
+            self.torch.cuda.synchronize(self.device_index)  # this device, not whatever is current in the thread
 
     def infer(self, ids, max_new):
         torch = self.torch
-        with torch.inference_mode():
+        with torch.inference_mode(), self._device_ctx():
             ids = ids.to(self.device)
             self._sync(); t0 = time.perf_counter()
             out = self.model(input_ids=ids, use_cache=True)
@@ -157,9 +190,15 @@ class HFBackend:
                "kv_bytes_per_token": kv_tok, "kv_bytes_per_1k_tokens": kv_tok * 1024,
                "process_rss_bytes": rss_bytes(), "peak_rss_bytes": peak_rss_bytes()}
         if self.is_cuda:
-            out.update({"cuda_allocated_bytes": torch.cuda.memory_allocated(),
-                        "cuda_reserved_bytes": torch.cuda.memory_reserved(),
-                        "cuda_max_allocated_bytes": torch.cuda.max_memory_allocated()})
+            i = self.device_index  # per-device queries: the default would report cuda:0 from a worker thread
+            out.update({"cuda_device_index": i,
+                        "cuda_allocated_bytes": torch.cuda.memory_allocated(i),
+                        "cuda_reserved_bytes": torch.cuda.memory_reserved(i),
+                        "cuda_max_allocated_bytes": torch.cuda.max_memory_allocated(i)})
+            try:
+                out["cuda_device_name"] = torch.cuda.get_device_name(i)
+            except Exception:
+                pass
         return out
 
     def profile(self, ids, max_new, trace_path):
@@ -168,7 +207,7 @@ class HFBackend:
         if os.path.exists(trace_path):
             os.remove(trace_path)  # never leave a stale trace from an earlier run
         acts = [ProfilerActivity.CPU] + ([ProfilerActivity.CUDA] if self.is_cuda else [])
-        with profile(activities=acts, profile_memory=True) as prof:
+        with self._device_ctx(), profile(activities=acts, profile_memory=True) as prof:
             self.infer(ids, max_new)
         keys = ["self_cuda_time_total", "self_device_time_total"] if self.is_cuda else ["self_cpu_time_total"]
         table = ""

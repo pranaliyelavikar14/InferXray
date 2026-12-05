@@ -4,7 +4,7 @@ Stages: preprocess -> tokenize -> queue_wait -> prefill -> decode -> detokenize.
 Network/other time is computed client-side (client e2e minus server stages).
 
 Env vars: BACKEND (hf|mock), MODEL_NAME, DEVICE, MAX_CONCURRENCY, PROFILER_ENABLED, SPAN_LOG, RESULTS_DIR,
-MAX_NEW_TOKENS_CAP, MAX_PROMPT_TOKENS, ENABLE_PROFILE_ENDPOINT,
+MAX_NEW_TOKENS_CAP, MAX_PROMPT_TOKENS, ENABLE_PROFILE_ENDPOINT, CUDA_VISIBLE_DEVICES (GPU metrics follow the model's GPU),
 INJECT_SLOW_TOKENIZER_MS, INJECT_CPU_PREPROCESS_MS (bottleneck injection for validation).
 """
 import asyncio
@@ -15,31 +15,39 @@ import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import JSONResponse
 from prometheus_client import Counter, Gauge, Histogram, make_asgi_app
 from pydantic import BaseModel
 
 from server.backends import make_backend
+from server.config import env_float, env_int
+from server.gpu import run_poller
 
 PROFILER_ON = os.getenv("PROFILER_ENABLED", "1") == "1"
-MAX_CONC = int(os.getenv("MAX_CONCURRENCY", "4"))
-INJECT_SLOW_TOK_MS = float(os.getenv("INJECT_SLOW_TOKENIZER_MS", "0"))
-INJECT_CPU_PRE_MS = float(os.getenv("INJECT_CPU_PREPROCESS_MS", "0"))
+MAX_CONC = env_int("MAX_CONCURRENCY", 4, minimum=1)  # 0 would block every request forever
+INJECT_SLOW_TOK_MS = env_float("INJECT_SLOW_TOKENIZER_MS", 0.0, minimum=0)
+INJECT_CPU_PRE_MS = env_float("INJECT_CPU_PREPROCESS_MS", 0.0, minimum=0)
 RESULTS_DIR = os.getenv("RESULTS_DIR", "results")
 SPAN_LOG = os.getenv("SPAN_LOG", os.path.join(RESULTS_DIR, "spans.jsonl"))
-MAX_NEW_CAP = int(os.getenv("MAX_NEW_TOKENS_CAP", "256"))
-MAX_PROMPT_TOKENS = int(os.getenv("MAX_PROMPT_TOKENS", "1024"))
+MAX_NEW_CAP = env_int("MAX_NEW_TOKENS_CAP", 256, minimum=1)
+MAX_PROMPT_TOKENS = env_int("MAX_PROMPT_TOKENS", 1024, minimum=1)
 PROFILE_ENDPOINT = os.getenv("ENABLE_PROFILE_ENDPOINT", "1") == "1"
 os.makedirs(RESULTS_DIR, exist_ok=True)
 os.makedirs(os.path.dirname(SPAN_LOG) or ".", exist_ok=True)
 
 BUCKETS = (.001, .005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5, 10, 30)
 STAGE_HIST = Histogram("llm_stage_seconds", "Time spent per request stage", ["stage"], buckets=BUCKETS)
-TTFT_HIST = Histogram("llm_ttft_seconds", "Time to first token (server side)", buckets=BUCKETS)
-TOKEN_HIST = Histogram("llm_per_token_seconds", "Mean decode time per generated token",
+TTFT_HIST = Histogram("llm_ttft_seconds", "APPROXIMATE server-side time to first token = preprocess + tokenize + queue wait + "
+                      "prefill (no real first-token timestamp is measured; excludes network and streaming)", buckets=BUCKETS)
+TOKEN_HIST = Histogram("llm_per_token_seconds", "AVERAGE decode time per generated token for a request "
+                       "(decode time / (tokens - 1)); NOT individual inter-token latency",
                        buckets=(.001, .005, .01, .025, .05, .1, .25, .5, 1))
 TOKENS = Counter("llm_generated_tokens_total", "Generated tokens")
 REQS = Counter("llm_requests_total", "Requests served")
-ERRORS = Counter("llm_request_errors_total", "Failed requests")
+ERRORS = Counter("llm_request_errors_total", "Server-side failed requests only (HTTP 5xx). "
+                 "HTTP 4xx rejections are counted in llm_request_rejected_total")
+REJECTED = Counter("llm_request_rejected_total", "Requests rejected with HTTP 4xx because of invalid input "
+                   "(not counted in llm_request_errors_total)")
 INFLIGHT = Gauge("llm_inflight_requests", "Requests currently in the server")
 GPU_UTIL = Gauge("llm_gpu_util_percent", "GPU utilization")
 GPU_MEM = Gauge("llm_gpu_mem_used_bytes", "GPU memory used")
@@ -50,33 +58,35 @@ sem = None
 log_lock = threading.Lock()
 
 
-def _gpu_poller():
-    try:
-        import pynvml
-        pynvml.nvmlInit()
-        h = pynvml.nvmlDeviceGetHandleByIndex(0)
-    except Exception:
-        return  # no NVIDIA GPU: gauges simply stay empty
-    while True:
-        try:
-            GPU_UTIL.set(pynvml.nvmlDeviceGetUtilizationRates(h).gpu)
-            GPU_MEM.set(pynvml.nvmlDeviceGetMemoryInfo(h).used)
-            GPU_POWER.set(pynvml.nvmlDeviceGetPowerUsage(h) / 1000)
-        except Exception:
-            pass
-        time.sleep(1)
-
-
 @asynccontextmanager
 async def lifespan(app):
     global sem
     sem = asyncio.Semaphore(MAX_CONC)
-    if PROFILER_ON:
-        threading.Thread(target=_gpu_poller, daemon=True).start()
-    yield
+    stop, thread = threading.Event(), None
+    if PROFILER_ON:  # polls the GPU the model really runs on; does nothing for the CPU / mock backend
+        thread = threading.Thread(target=run_poller, daemon=True, name="gpu-poller",
+                                  args=(stop, getattr(backend, "gpu_index", None), GPU_UTIL, GPU_MEM, GPU_POWER))
+        thread.start()
+    try:
+        yield
+    finally:
+        stop.set()  # clean shutdown: the poller closes NVML and exits
+        if thread is not None:
+            thread.join(timeout=5)
 
 
-app = FastAPI(title="InferXRay reference server", lifespan=lifespan)
+def make_app():
+    """FastAPI's built-in OpenTelemetry layer is switched OFF: this project exports its own Prometheus metrics, and some
+    FastAPI / opentelemetry-api version combinations crash every request when an OTel logger provider is configured
+    (TypeError: get_logger() takes 1 positional argument ...). Older FastAPI versions without this option still work."""
+    kwargs = {"title": "InferXray reference server", "lifespan": lifespan}
+    try:
+        return FastAPI(telemetry={"tracing": False, "metrics": False, "logs": False, "auto_configure": False}, **kwargs)
+    except TypeError:
+        return FastAPI(**kwargs)
+
+
+app = make_app()
 app.mount("/metrics", make_asgi_app())
 
 
@@ -105,7 +115,7 @@ def prepare(prompt: str):
 @app.get("/health")
 def health():
     return {"ok": True, "backend": backend.name, "model": backend.model_name, "device": backend.device,
-            "max_concurrency": MAX_CONC, "profiler": PROFILER_ON}
+            "gpu_index": getattr(backend, "gpu_index", None), "max_concurrency": MAX_CONC, "profiler": PROFILER_ON, "supports_profiling": backend.supports_profiling}
 
 
 @app.get("/memory")
@@ -115,19 +125,28 @@ def memory():
 
 @app.post("/profile")
 async def profile(req: GenReq):
-    """Runs ONE request under torch.profiler and returns the top operators (deep-dive mode)."""
+    """Runs ONE request under torch.profiler (HF backend only). Returns the trace path only if a trace file was written."""
     if not PROFILE_ENDPOINT:
         raise HTTPException(404, "profile endpoint disabled")
+    if not backend.supports_profiling:
+        return JSONResponse(status_code=501, content={
+            "available": False, "reason": "profiling is not available with the '%s' backend" % backend.name,
+            "top_ops": None, "chrome_trace": None})
     ids, _, _ = await asyncio.to_thread(prepare, req.prompt)
     trace = os.path.join(RESULTS_DIR, "trace.json")
-    async with sem:
-        table = await asyncio.to_thread(backend.profile, ids, min(req.max_new_tokens, 16), trace)
-    return {"top_ops": table, "chrome_trace": trace}
+    try:
+        async with sem:
+            res = await asyncio.to_thread(backend.profile, ids, min(max(req.max_new_tokens, 1), 16), trace)
+    except Exception as e:
+        raise HTTPException(500, "profiling failed: %s: %s" % (type(e).__name__, e))
+    return {"available": True, "top_ops": res["top_ops"],
+            "chrome_trace": trace if res["trace_written"] else None, "trace_error": res["error"]}
 
 
 @app.post("/generate")
 async def generate(req: GenReq):
     if not 1 <= req.max_new_tokens <= MAX_NEW_CAP:
+        REJECTED.inc()
         raise HTTPException(400, f"max_new_tokens must be 1..{MAX_NEW_CAP}")
     t_start = time.time()
     INFLIGHT.inc()
